@@ -18,6 +18,17 @@ const startServer = async () => {
     process.exit(1);
   }
 
+  // In HTTP mode every request carries its own token, so a server-held key is
+  // never used. Warn rather than silently ignoring it, since setting it here
+  // suggests the operator expects it to authenticate requests.
+  if (isHttpMode && API_CONFIG.API_KEY) {
+    console.warn(
+      "RESPONDIO_API_KEY is set but is ignored in HTTP mode: each request must " +
+        "supply its own token via the Authorization header. Unset it to avoid " +
+        "keeping an unused workspace credential in the environment."
+    );
+  }
+
   const protocol = isHttpMode
     ? new HttpStreamProtocol({
         port: process.env.PORT ? parseInt(process.env.PORT) : APP_CONFIG.PORT,

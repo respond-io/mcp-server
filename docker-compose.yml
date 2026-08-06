@@ -7,10 +7,15 @@ services:
       dockerfile: Dockerfile
     container_name: respondio-mcp-server
     restart: unless-stopped
+    # Published on localhost only: HTTP mode has no built-in access control, so
+    # anyone who can reach /mcp can submit their own token. Put it behind a
+    # gateway or authenticating proxy before exposing it beyond this host.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      - RESPONDIO_API_KEY=<Your API Key Here>
+      # No RESPONDIO_API_KEY here. In HTTP mode each request supplies its own
+      # Respond.io token via the Authorization header; a key set here is ignored.
+      # Do not add one back.
       - RESPONDIO_BASE_URL=https://api.respond.io/v2
       - MCP_SERVER_MODE=http
       - PORT=3000

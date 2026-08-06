@@ -74,10 +74,35 @@ The project depends on `@respond-io/typescript-sdk`. See [SETUP_GUIDE.md](SETUP_
 
 The server is configured using environment variables. Set them in your shell or deployment environment.
 
-- `RESPONDIO_API_KEY`: **(Required)** Your Respond.io API key.
+- `RESPONDIO_API_KEY`: **(Required in STDIO mode)** Your Respond.io API key. **Not used in HTTP mode** — see below.
 - `RESPONDIO_BASE_URL`: The base URL for the Respond.io API (defaults to `https://api.respond.io/v2`).
 - `MCP_SERVER_MODE`: The server mode, either `stdio` or `http` (defaults to `stdio`).
 - `PORT`: The port for HTTP mode (defaults to `3000`).
+
+### How credentials work in each mode
+
+| Mode | Where the token comes from |
+| --- | --- |
+| `stdio` | `RESPONDIO_API_KEY` from the environment. The server process belongs to one user. |
+| `http` | The `Authorization: Bearer <token>` header on **each request**. `RESPONDIO_API_KEY` is ignored and the server logs a warning if it is set. |
+
+> [!IMPORTANT]
+> **HTTP mode has no built-in access control.** Every request must carry its own
+> Respond.io token, and the server forwards that token upstream unchanged.
+>
+> Token validity is enforced by the Respond.io API, not by this server. This
+> server only checks that the token is well-formed — it cannot verify the
+> signature, because it does not hold Respond.io's signing secret. An expired,
+> revoked, or forged token is rejected upstream with a 401, and a genuine token is
+> scoped to its own workspace, so reaching a tool call grants no access by itself.
+>
+> What the server does not control is who can reach it. Anyone who can connect to
+> `/mcp` can submit a token of their own. Do not expose the endpoint to untrusted
+> networks — bind it to localhost, or put it behind a gateway, VPN, or
+> authenticating reverse proxy.
+>
+> Do **not** set `RESPONDIO_API_KEY` in HTTP mode. It is ignored, and leaving a
+> workspace credential in the environment serves no purpose.
 
 ---
 
@@ -134,6 +159,10 @@ export MCP_SERVER_MODE=http
 node dist/index.js
 ```
 
+No `RESPONDIO_API_KEY` is needed — or used — here: the token arrives with each
+request. Make sure the endpoint is not reachable from untrusted networks (see
+[Environment Variables](#environment-variables)).
+
 **Configure Claude Desktop:**
 ```json
 {
@@ -158,12 +187,29 @@ curl http://localhost:3000/health
 ```
 
 **Test HTTP MCP endpoint:**
+
+Each request must supply a Respond.io token. Without one the endpoint rejects it:
+
 ```bash
-curl -X POST http://localhost:3000/mcp \
+curl -i -X POST http://localhost:3000/mcp \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"list_tools","params":{}}'
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+
+# HTTP/1.1 401 Unauthorized
+# {"error":"No authorization header provided"}
 ```
-You should get a JSON list of available tools.
+
+With a token, the same call returns the initialize result and an `Mcp-Session-Id`
+header to use on subsequent requests:
+
+```bash
+curl -i -X POST http://localhost:3000/mcp \
+  -H "Authorization: Bearer $RESPONDIO_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+```
 
 ---
 
