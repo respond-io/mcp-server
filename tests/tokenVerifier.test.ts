@@ -1,7 +1,7 @@
 import { describe, it, expect, jest, beforeEach } from "@jest/globals";
 import { Request, Response, NextFunction } from "express";
 
-// Mock the constants module before importing tokenVerifier
+// Mock the constants module so RESPONDIO_API_KEY can be toggled in tests
 jest.mock("../src/constants.js", () => ({
   API_CONFIG: {
     API_KEY: undefined, // Will be modified in tests
@@ -41,83 +41,16 @@ const createRes = (): Response => {
 // Import the mocked API_CONFIG
 import { API_CONFIG } from "../src/constants.js";
 
-describe("Token Verifier with API Key Authentication", () => {
-  const originalApiKey = API_CONFIG.API_KEY;
-
-  afterEach(() => {
-    // Reset API_KEY after each test
-    (API_CONFIG as any).API_KEY = originalApiKey;
-  });
-
-  it("uses RESPONDIO_API_KEY as authorization token when set", () => {
-    const validToken = createJwt(validPayload);
-    (API_CONFIG as any).API_KEY = validToken;
-
-    const req = createReq();
-    const res = createRes();
-    const next = jest.fn() as NextFunction;
-
-    tokenVerifier(req, res, next);
-
-    expect(next).toHaveBeenCalled();
-    expect(req.user).toEqual(validPayload);
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it("adds Bearer prefix to API key if not present", () => {
-    const tokenWithoutBearer = createJwt(validPayload);
-    (API_CONFIG as any).API_KEY = tokenWithoutBearer;
-
-    const req = createReq();
-    const res = createRes();
-    const next = jest.fn() as NextFunction;
-
-    tokenVerifier(req, res, next);
-
-    expect(next).toHaveBeenCalled();
-    expect(req.user).toEqual(validPayload);
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it("uses API key with Bearer prefix when already present", () => {
-    const tokenWithBearer = `Bearer ${createJwt(validPayload)}`;
-    (API_CONFIG as any).API_KEY = tokenWithBearer;
-
-    const req = createReq();
-    const res = createRes();
-    const next = jest.fn() as NextFunction;
-
-    tokenVerifier(req, res, next);
-
-    expect(next).toHaveBeenCalled();
-    expect(req.user).toEqual(validPayload);
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it("falls back to normal header validation when RESPONDIO_API_KEY is not set", () => {
-    (API_CONFIG as any).API_KEY = undefined;
-
-    const req = createReq();
-    const res = createRes();
-    const next = jest.fn() as NextFunction;
-
-    tokenVerifier(req, res, next);
-
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({
-      error: "No authorization header provided",
-    });
-  });
-});
+const setApiKey = (value: string | undefined) => {
+  (API_CONFIG as { API_KEY?: string }).API_KEY = value;
+};
 
 describe("tokenVerifier", () => {
   beforeEach(() => {
-    // Ensure API_KEY is not set for these tests
-    (API_CONFIG as any).API_KEY = undefined;
+    setApiKey(undefined);
   });
 
-  it("accepts a valid Authorization header", () => {
+  it("accepts a valid Authorization header and attaches the payload", () => {
     const token = createJwt(validPayload);
     const req = createReq({
       headers: { authorization: `Bearer ${token}` } as Request["headers"],
@@ -132,9 +65,20 @@ describe("tokenVerifier", () => {
     expect(res.status).not.toHaveBeenCalled();
   });
 
-  it("returns 401 when authorization header is not provided", () => {
-    (API_CONFIG as any).API_KEY = undefined;
+  it("forwards the caller's token untouched", () => {
+    const token = createJwt(validPayload);
+    const req = createReq({
+      headers: { authorization: `Bearer ${token}` } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
 
+    tokenVerifier(req, res, next);
+
+    expect(req.headers.authorization).toBe(`Bearer ${token}`);
+  });
+
+  it("returns 401 when authorization header is not provided", () => {
     const req = createReq();
     const res = createRes();
     const next = jest.fn() as NextFunction;
@@ -146,5 +90,106 @@ describe("tokenVerifier", () => {
     expect(res.json).toHaveBeenCalledWith({
       error: "No authorization header provided",
     });
+  });
+
+  it("returns 401 for a malformed authorization header", () => {
+    const req = createReq({
+      headers: { authorization: "Token abc def" } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({
+      error: "Invalid authorization header format. Expected: Bearer <token>",
+    });
+  });
+
+  it("returns 401 when the token is not a JWT", () => {
+    const req = createReq({
+      headers: { authorization: "Bearer not-a-jwt" } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({ error: "Invalid JWT format" });
+  });
+
+  it("returns 401 when the JWT payload is missing required claims", () => {
+    const req = createReq({
+      headers: { authorization: `Bearer ${createJwt({ id: 1 })}` } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+});
+
+/**
+ * Regression tests for the HTTP-mode authentication bypass: the middleware used
+ * to overwrite the incoming Authorization header with RESPONDIO_API_KEY, so any
+ * request — including one with no credentials at all — was served using the
+ * server's own workspace key.
+ */
+describe("tokenVerifier ignores RESPONDIO_API_KEY", () => {
+  const serverKey = createJwt({ ...validPayload, id: 999999 });
+
+  beforeEach(() => {
+    setApiKey(serverKey);
+  });
+
+  afterEach(() => {
+    setApiKey(undefined);
+  });
+
+  it("rejects a request with no authorization header", () => {
+    const req = createReq();
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "No authorization header provided",
+    });
+  });
+
+  it("rejects a request with an arbitrary authorization header", () => {
+    const req = createReq({
+      headers: { authorization: "Bearer total-garbage" } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("never substitutes the server key into the request", () => {
+    const callerToken = createJwt(validPayload);
+    const req = createReq({
+      headers: { authorization: `Bearer ${callerToken}` } as Request["headers"],
+    });
+    const res = createRes();
+    const next = jest.fn() as NextFunction;
+
+    tokenVerifier(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect(req.headers.authorization).toBe(`Bearer ${callerToken}`);
+    expect(req.headers.authorization).not.toContain(serverKey);
   });
 });

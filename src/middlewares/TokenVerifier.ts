@@ -1,7 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { JWTPayload } from "../types.js";
-import { API_CONFIG } from "../constants.js";
 
 // Define the validation schema for the JWT payload
 const jwtPayloadSchema = z.object({
@@ -18,25 +17,31 @@ declare module "express-serve-static-core" {
     user?: JWTPayload;
   }
 }
+
 /**
- * Middleware to verify the authenticity of a JSON Web Token (JWT).
- * If RESPONDIO_API_KEY is set in the environment, it is used as the authorization token.
- * Otherwise, this middleware checks for the presence of a Bearer token in the `Authorization` header,
- * validates its format, and ensures the payload contains all the required fields.
- * If the token is valid, the decoded payload is attached to the `req.user` property.
+ * Middleware to verify the token supplied by the caller in HTTP mode.
+ *
+ * Every request must carry its own Respond.io token as
+ * `Authorization: Bearer <token>`; that token is what gets forwarded to the
+ * Respond.io API. The server never substitutes a credential of its own, so a
+ * request without a usable token is rejected instead of being served.
+ *
+ * This is a well-formedness check only, not an authentication check. The
+ * signature cannot be verified here because the server does not hold
+ * Respond.io's signing secret. Token validity and scope are enforced upstream by
+ * the Respond.io API, which rejects an expired, revoked, or forged token with a
+ * 401 and scopes a genuine one to its own workspace — so passing this middleware
+ * grants no access on its own.
+ *
+ * What this middleware does not do is decide who may reach the server. Anything
+ * that can reach the network endpoint can submit a token, so the endpoint itself
+ * must be protected at the network or gateway layer.
  *
  * @param {Request} req - The Express request object.
  * @param {Response} res - The Express response object.
  * @param {NextFunction} next - The next middleware function in the chain.
  */
 export const tokenVerifier = (req: Request, res: Response, next: NextFunction): void => {
-  // If RESPONDIO_API_KEY is set, use it as the authorization header
-  if (API_CONFIG.API_KEY) {
-    req.headers.authorization = API_CONFIG.API_KEY.startsWith("Bearer ")
-      ? API_CONFIG.API_KEY
-      : `Bearer ${API_CONFIG.API_KEY}`;
-  }
-
   try {
     const authHeader = req.headers.authorization;
 

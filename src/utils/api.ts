@@ -310,16 +310,20 @@ export function formatContactIdentifier(identifier: string): ContactIdentifier {
  * @throws {Error} - Throws an error if the API base URL or token is not set.
  */
 export function createSdkClient(apiBaseUrl: string, mode: string, ctx: Ctx): RespondIO {
-  const apiToken =
-    mode === "http" && ctx?.requestInfo?.headers?.authorization
-      ? ctx.requestInfo.headers.authorization
-      : API_CONFIG.API_KEY;
+  // In HTTP mode the caller's token is the only credential used. Falling back to
+  // a server-held key here would let a request be served under an identity the
+  // caller never presented.
+  const apiToken = mode === "http" ? ctx?.requestInfo?.headers?.authorization : API_CONFIG.API_KEY;
 
   if (!apiBaseUrl) {
     throw new Error("RESPONDIO_BASE_URL is not set in the environment");
   }
   if (!apiToken) {
-    throw new Error("RESPONDIO_API_KEY is not set in the environment");
+    throw new Error(
+      mode === "http"
+        ? "No Authorization header on the request: HTTP mode requires each request to supply its own Respond.io token"
+        : "RESPONDIO_API_KEY is not set in the environment"
+    );
   }
 
   const cleanToken = apiToken.startsWith("Bearer ") ? apiToken.slice(7) : apiToken;
