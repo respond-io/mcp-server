@@ -41,25 +41,49 @@ npm install -g @respond-io/mcp-server
 
 ## Step 3: Configure Environment Variables
 
-The server is configured through environment variables. The most important one is `RESPONDIO_API_KEY`.
+The server is configured through environment variables. Which credential you need
+depends on the mode:
+
+- **STDIO mode** (the default, and what Claude Desktop uses locally): set
+  `RESPONDIO_API_KEY`. The server process belongs to a single user.
+- **HTTP mode**: do **not** set `RESPONDIO_API_KEY`. Each request supplies its own
+  token via the `Authorization: Bearer <token>` header, and the server forwards
+  that token to Respond.io. A key set here is ignored, and the server logs a
+  warning on startup.
+
+> [!WARNING]
+> **HTTP mode has no built-in access control.** The server validates only that a
+> caller's token is well-formed — it cannot verify the signature, because it does
+> not hold Respond.io's signing secret.
+>
+> Token validity and scope are enforced upstream at the Respond.io API level: an
+> expired, revoked, or forged token is rejected there with a 401, and a genuine
+> token only ever reaches its own workspace. Passing this server's check therefore
+> grants no access on its own.
+>
+> What the server does not control is who can reach it. Anyone who can connect to
+> `/mcp` can submit their own token. Do not expose the endpoint to untrusted
+> networks: bind it to localhost for local use, or place it behind a gateway, VPN,
+> or authenticating reverse proxy when hosting it.
 
 ### For local development:
 
 You can set the environment variables in your shell profile (e.g., `~/.bashrc`, `~/.zshrc`) or export them in your terminal session:
 
 ```bash
-export RESPONDIO_API_KEY="your_api_key_here"
+export RESPONDIO_API_KEY="your_api_key_here"   # STDIO mode only
 export RESPONDIO_BASE_URL="https://api.respond.io/v2"
 export LOG_LEVEL="info"
 ```
 
 ### For Docker:
 
-You can pass the environment variables to the `docker run` command:
+The image runs in HTTP mode, so it needs no API key — callers authenticate per
+request. Bind the published port to localhost unless the endpoint sits behind a
+gateway you control:
 
 ```bash
-docker run -p 3000:3000 \
-  -e RESPONDIO_API_KEY="your_api_key_here" \
+docker run -p 127.0.0.1:3000:3000 \
   -e RESPONDIO_BASE_URL="https://api.respond.io/v2" \
   respondio-mcp-server
 ```
