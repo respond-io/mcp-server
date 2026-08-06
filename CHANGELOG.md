@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0](https://github.com/respond-io/mcp-server/compare/v3.0.0...v4.0.0) (2026-08-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* update HTTP mode handling and documentation for RESPONDIO_API_KEY
+
+### Bug Fixes
+
+* update HTTP mode handling and documentation for RESPONDIO_API_KEY ([d2bc6ee](https://github.com/respond-io/mcp-server/commit/d2bc6eeaefe61b9b71d1b0ebbb46b46ca3d31b62))
+
 ## [3.0.0](https://github.com/respond-io/mcp-server/compare/v2.0.0...v3.0.0) (2026-05-06)
 
 
